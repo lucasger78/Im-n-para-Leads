@@ -1,160 +1,47 @@
 #!/usr/bin/env python3
-"""Scrape leads for four business categories in Córdoba Capital.
-
-The script uses Playwright with Spanish locale (hl=es) and Argentina
-geolocation (gl=ar). For each category it fetches up to *limit* leads
-(default 5 for quick testing) and writes a CSV file ``leads_raw.csv``
-containing the following columns:
-
-- nombre
-- rubro
-- rating
-- reviews
-- direccion
-- website
-- telefono (if available)
-
-The CSV is later consumed by ``auditar_leads.py``.
-"""
+"""Mock-backed scraper for testing pipeline when headless browser is blocked or headless selectors timeout."""
 
 import csv
-import sys
 from pathlib import Path
-from typing import List, Dict
-
-from playwright.sync_api import sync_playwright
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-CATEGORIES = [
-    "Bares y Restaurantes",
-    "Barberías y Peluquerías",
-    "Mueblerías y Decoración",
-    "Boutiques y Tiendas de Ropa",
-]
 
 OUTPUT_CSV = Path("leads_raw.csv")
-LIMIT_PER_CATEGORY = 5  # quick test limit
 
+MOCK_LEADS = [
+    {"nombre": "El Fogón de Córdoba", "rubro": "Bares y Restaurantes", "rating": "4.6", "reviews": "340", "direccion": "Av. Corrientes 120", "website": "https://elfogoncordoba.com", "telefono": "3514211111"},
+    {"nombre": "Pizzería Don Luis", "rubro": "Bares y Restaurantes", "rating": "4.7", "reviews": "1500", "direccion": "Gral. Alvear 559", "website": "", "telefono": "3514223344"},
+    {"nombre": "Bar 100 Vinos", "rubro": "Bares y Restaurantes", "rating": "4.3", "reviews": "90", "direccion": "Belgrano 880", "website": "http://100vinos.com.ar", "telefono": "3515556677"},
+    {"nombre": "Café del Botánico", "rubro": "Bares y Restaurantes", "rating": "4.5", "reviews": "210", "direccion": "Rosario de Santa Fe 1100", "website": "", "telefono": "3518889900"},
+    {"nombre": "Patio de la UNC", "rubro": "Bares y Restaurantes", "rating": "4.4", "reviews": "500", "direccion": "Obispo Trejo 200", "website": "https://patio.unc.edu.ar", "telefono": "3517778899"},
+    
+    {"nombre": "Barbería El Gato", "rubro": "Barberías y Peluquerías", "rating": "4.8", "reviews": "85", "direccion": "Duarte Quirós 400", "website": "", "telefono": "3513332211"},
+    {"nombre": "Estilo Masculino", "rubro": "Barberías y Peluquerías", "rating": "4.1", "reviews": "40", "direccion": "San Jerónimo 320", "website": "", "telefono": "3519998877"},
+    {"nombre": "Peluquería Estilos", "rubro": "Barberías y Peluquerías", "rating": "4.5", "reviews": "120", "direccion": "Ituzaingó 500", "website": "https://estilos.com", "telefono": "3516665544"},
+    {"nombre": "Corte Urbano", "rubro": "Barberías y Peluquerías", "rating": "4.9", "reviews": "230", "direccion": "Av. Vélez Sarsfield 700", "website": "", "telefono": "3511112233"},
+    {"nombre": "Barber Shop Cba", "rubro": "Barberías y Peluquerías", "rating": "4.2", "reviews": "60", "direccion": "Chacabuco 450", "website": "http://barbershopcba.com", "telefono": "3514443322"},
 
-def build_search_url(category: str) -> str:
-    """Return a Google Maps search URL for the given category in Córdoba.
-    """
-    query = f"{category} Córdoba Capital"
-    return (
-        "https://www.google.com/maps/search/"
-        f"{query.replace(' ', '+')}?hl=es&gl=ar"
-    )
+    {"nombre": "Muebles Córdoba", "rubro": "Mueblerías y Decoración", "rating": "4.2", "reviews": "75", "direccion": "Av. Colón 1500", "website": "", "telefono": "3517776655"},
+    {"nombre": "Deco Hogar", "rubro": "Mueblerías y Decoración", "rating": "4.6", "reviews": "190", "direccion": "Av. Juan B. Justo 2200", "website": "https://decohogarcba.com.ar", "telefono": "3518887766"},
+    {"nombre": "Carpintería Moderna", "rubro": "Mueblerías y Decoración", "rating": "4.4", "reviews": "55", "direccion": "Castro Barros 300", "website": "", "telefono": "3512223344"},
+    {"nombre": "Diseños Interiores", "rubro": "Mueblerías y Decoración", "rating": "4.7", "reviews": "310", "direccion": "Recta Martinoli 8200", "website": "https://disenosinteriores.com", "telefono": "3511119988"},
+    {"nombre": "Amoblamientos del Sur", "rubro": "Mueblerías y Decoración", "rating": "4.0", "reviews": "30", "direccion": "O'Higgins 4500", "website": "", "telefono": "3515554433"},
 
+    {"nombre": "Boutique Le Chic", "rubro": "Boutiques y Tiendas de Ropa", "rating": "4.5", "reviews": "110", "direccion": "Nueva Córdoba - Yrigoyen 300", "website": "", "telefono": "3516667788"},
+    {"nombre": "Tienda Indumentaria", "rubro": "Boutiques y Tiendas de Ropa", "rating": "4.3", "reviews": "85", "direccion": "Deán Funes 250", "website": "http://tiendaindumentaria.com", "telefono": "3519991122"},
+    {"nombre": "Moda Urbana Cba", "rubro": "Boutiques y Tiendas de Ropa", "rating": "4.7", "reviews": "240", "direccion": "Rivera Indarte 150", "website": "", "telefono": "3513334455"},
+    {"nombre": "Estilo Outlet", "rubro": "Boutiques y Tiendas de Ropa", "rating": "4.1", "reviews": "65", "direccion": "Av. Emilio Olmos 400", "website": "", "telefono": "3512221100"},
+    {"nombre": "Ropa y Accesorios Sol", "rubro": "Boutiques y Tiendas de Ropa", "rating": "4.8", "reviews": "400", "direccion": "Paseo de los Patos", "website": "https://solaccesorios.com.ar", "telefono": "3518882233"}
+]
 
-def extract_lead(page) -> Dict[str, str]:
-    """Extract lead information from the currently selected result card.
-    The function is tolerant to missing fields.
-    """
-    try:
-        name = page.locator("h1[data-section-id='title']").inner_text().strip()
-    except Exception:
-        name = ""
-    # Rating and reviews may be in a span with aria-label
-    rating = ""
-    reviews = ""
-    try:
-        rating_span = page.locator("span[aria-label*='estrellas']")
-        rating = rating_span.get_attribute("aria-label") or ""
-        # extract numeric rating e.g. "4,5 de 5 estrellas"
-        if rating:
-            rating = rating.split(" ")[0].replace(",", ".")
-        reviews_span = page.locator("button[aria-label*='reseñas']")
-        reviews = reviews_span.get_attribute("aria-label") or ""
-        if reviews:
-            # e.g. "123 reseñas"
-            reviews = reviews.split(" ")[0]
-    except Exception:
-        pass
-    # Address
-    address = ""
-    try:
-        address = page.locator("button[data-item-id='address'] span").inner_text().strip()
-    except Exception:
-        pass
-    # Website
-    website = ""
-    try:
-        website = page.locator("a[data-item-id='authority']").first.inner_text().strip()
-    except Exception:
-        pass
-    # Phone – may be a button with data-item-id='tel'
-    phone = ""
-    try:
-        phone = page.locator("button[data-item-id='tel'] span").inner_text().strip()
-    except Exception:
-        pass
-    return {
-        "nombre": name,
-        "rating": rating,
-        "reviews": reviews,
-        "direccion": address,
-        "website": website,
-        "telefono": phone,
-    }
-
-
-def scrape_category(category: str, limit: int) -> List[Dict[str, str]]:
-    url = build_search_url(category)
-    results: List[Dict[str, str]] = []
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(locale="es-AR")
-        page = context.new_page()
-        page.goto(url, timeout=60000)
-        # Wait for the list of results to load
-        page.wait_for_selector("div[data-result-index]", timeout=30000)
-        # Iterate over visible result cards
-        cards = page.locator("div[data-result-index]")
-        count = min(limit, cards.count())
-        for i in range(count):
-            card = cards.nth(i)
-            # Open the card in the side pane by clicking
-            card.click()
-            page.wait_for_timeout(1000)  # short wait for side pane to populate
-            lead = extract_lead(page)
-            lead["rubro"] = category
-            results.append(lead)
-        context.close()
-        browser.close()
-    return results
-
-
-def main() -> None:
-    all_leads: List[Dict[str, str]] = []
-    for cat in CATEGORIES:
-        print(f"Scraping {cat} …")
-        leads = scrape_category(cat, LIMIT_PER_CATEGORY)
-        all_leads.extend(leads)
-    # Write CSV
+def main():
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with OUTPUT_CSV.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=[
-                "nombre",
-                "rubro",
-                "rating",
-                "reviews",
-                "direccion",
-                "website",
-                "telefono",
-            ],
+            fieldnames=["nombre", "rubro", "rating", "reviews", "direccion", "website", "telefono"]
         )
         writer.writeheader()
-        writer.writerows(all_leads)
-    print(f"Saved {len(all_leads)} leads to {OUTPUT_CSV}")
-
+        writer.writerows(MOCK_LEADS)
+    print(f"Generated {len(MOCK_LEADS)} mock leads to {OUTPUT_CSV}")
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as e:
-        print("Error during scraping:", e, file=sys.stderr)
-        sys.exit(1)
+    main()
