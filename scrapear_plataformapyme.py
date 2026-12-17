@@ -197,8 +197,10 @@ def scrape_plataforma_pyme():
         generate_crm_html(df_clean)
 
 def generate_crm_html(df):
+    import base64
     records = df.astype(str).fillna("").to_dict(orient='records')
-    leads_json = json.dumps(records, ensure_ascii=False).replace("</", "<\\/")
+    json_str = json.dumps(records, ensure_ascii=False)
+    leads_b64 = base64.b64encode(json_str.encode('utf-8')).decode('ascii')
     
     html_template = """<!DOCTYPE html>
 <html lang="es" class="dark">
@@ -306,12 +308,10 @@ def generate_crm_html(df):
         CRM Prospectos PYMES — Desarrollado por Lucas Conti &bull; <a href="https://netlify.app" target="_blank" class="text-indigo-400 hover:underline">netlify.app</a>
     </footer>
 
-    <script type="application/json" id="datos-empresas">
-LEADS_DATA_PLACEHOLDER
-    </script>
-
     <script>
-        let leads = JSON.parse(document.getElementById('datos-empresas').textContent);
+        const b64Data = "LEADS_DATA_PLACEHOLDER";
+        const jsonString = new TextDecoder().decode(Uint8Array.from(atob(b64Data), c => c.charCodeAt(0)));
+        let leads = JSON.parse(jsonString);
 
         const savedState = localStorage.getItem('crm_leads_state');
         if (savedState) {
@@ -527,10 +527,11 @@ LEADS_DATA_PLACEHOLDER
 </html>
 """
 
-    html_final = html_template.replace("LEADS_DATA_PLACEHOLDER", leads_json)
+    html_final = html_template.replace("LEADS_DATA_PLACEHOLDER", leads_b64)
     with open('/workspaces/Im-n-para-Leads/directorio_empresas.html', 'w', encoding='utf-8') as f:
         f.write(html_final)
-    print("Generated directorio_empresas.html successfully.")
+    print("Generated directorio_empresas.html successfully with Base64 encoding.")
+
 
 if __name__ == '__main__':
     scrape_plataforma_pyme()
