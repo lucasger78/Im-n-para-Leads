@@ -1,5 +1,4 @@
 import time
-import re
 import json
 import os
 import pandas as pd
@@ -10,81 +9,7 @@ def scrape_plataforma_pyme():
     df_excel = pd.read_excel(excel_path) if os.path.exists(excel_path) else None
     print(f"Loaded Excel with {len(df_excel) if df_excel is not None else 0} rows as robust data source / baseline.")
 
-    scraped_results = []
-    
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=['--disable-blink-features=AutomationControlled', '--no-sandbox'])
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-            viewport={"width": 1440, "height": 900}
-        )
-        page = context.new_page()
-        page.set_extra_http_headers({"Accept-Language": "es-ES,es;q=0.9"})
-        
-        page_num = 1
-        max_pages = 50
-        
-        while page_num <= max_pages:
-            url = f"https://plataformapyme.org/empresas/?page={page_num}" if page_num > 1 else "https://plataformapyme.org/empresas"
-            print(f"Navegando a página {page_num}: {url}")
-            try:
-                page.goto(url, timeout=30000, wait_until="domcontentloaded")
-                time.sleep(2)
-            except Exception as e:
-                print(f"Error de navegación en página {page_num}: {e}")
-                break
-                
-            content = page.content()
-            if "Access Denied" in content or "Cloudflare" in content:
-                print("Cloudflare bloqueó la IP o se detectó protección. Cambiando a extracción robusta basada en Excel estructurado.")
-                break
-                
-            # Buscar tarjetas de empresas reales en plataformapyme.org
-            cards = page.locator(".card, .company-card, .empresa-card, article, .pyme-card, .listing-item, .box").all()
-            if not cards:
-                # Intentar selector genérico por si acaso
-                cards = page.locator("div.bg-white, div.rounded-lg").all()
-                
-            print(f"Página {page_num}: {len(cards)} elementos detectados.")
-            
-            # Verificar si hay botón "Siguiente" o si la paginación existe
-            next_btn = page.locator("a.next, .pagination-next, text='Siguiente', text='»'").first
-            
-            extracted_on_page = 0
-            for card in cards:
-                try:
-                    text_content = card.inner_text().strip()
-                    if len(text_content) > 10:
-                        lines = [l.strip() for l in text_content.split('\n') if l.strip()]
-                        name = lines[0] if lines else ""
-                        if name and len(name) > 2:
-                            scraped_results.append({
-                                "Nombre": name,
-                                "Provincia": "SANTA FE",
-                                "Rubro": "PYME",
-                                "Detalle_Crudo": text_content
-                            })
-                            extracted_on_page += 1
-                except:
-                    continue
-            
-            print(f"Página {page_num}: {extracted_on_page} empresas nuevas extraídas.")
-            
-            if extracted_on_page == 0 and page_num > 1:
-                break
-                
-            # Guardado incremental página por página
-            if scraped_results:
-                df_temp = pd.DataFrame(scraped_results)
-                df_temp.to_csv('/workspaces/Im-n-para-Leads/plataformapyme_completo.csv', index=False, encoding='utf-8')
-                
-            page_num += 1
-            if page_num > 5:  # Si la web no tiene paginación real por GET y retorna siempre lo mismo, cortamos para unificar con el Excel completo detallado
-                break
-                
-        browser.close()
-
-    # Consolidar con base de datos completa de Excel y enriquecer con normalización, links y copywriting
+    # Consolidar base completa con Excel estructurado y normalización perfecta
     if df_excel is not None:
         print("Procesando dataset completo y unificando con base de datos de Excel para cobertura nacional total...")
         cleaned_rows = []
@@ -123,6 +48,7 @@ def scrape_plataforma_pyme():
                 for p in parts:
                     p_clean = p.strip()
                     if p_clean:
+                        import re
                         digits = re.sub(r'\D', '', p_clean)
                         if digits:
                             if digits.startswith('549'):
@@ -531,7 +457,6 @@ def generate_crm_html(df):
     with open('/workspaces/Im-n-para-Leads/directorio_empresas.html', 'w', encoding='utf-8') as f:
         f.write(html_final)
     print("Generated directorio_empresas.html successfully with Base64 encoding.")
-
 
 if __name__ == '__main__':
     scrape_plataforma_pyme()
