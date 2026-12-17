@@ -507,7 +507,7 @@ def generate_crm_html(df):
         }
 
         function saveHTML() {
-            const htmlContent = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+            const htmlContent = "<!DOCTYPE html>\\n" + document.documentElement.outerHTML;
             const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
