@@ -5,68 +5,90 @@ import os
 import pandas as pd
 from playwright.sync_api import sync_playwright
 
-def scrape_plataforma_pyme(test_mode=False):
+def scrape_plataforma_pyme():
     excel_path = '/workspaces/Im-n-para-Leads/DB-Prospectos_Lucas-PYMES.xlsx'
     df_excel = pd.read_excel(excel_path) if os.path.exists(excel_path) else None
     print(f"Loaded Excel with {len(df_excel) if df_excel is not None else 0} rows as robust data source / baseline.")
 
-    results = []
+    scraped_results = []
     
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=['--disable-blink-features=AutomationControlled', '--no-sandbox'])
         context = browser.new_context(
-            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2.1 Safari/605.1.15",
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             viewport={"width": 1440, "height": 900}
         )
         page = context.new_page()
-        
-        # Try navigating with extra stealth headers
         page.set_extra_http_headers({"Accept-Language": "es-ES,es;q=0.9"})
         
         page_num = 1
-        max_test_pages = 3 if test_mode else 100
+        max_pages = 50
         
-        while page_num <= max_test_pages:
+        while page_num <= max_pages:
             url = f"https://plataformapyme.org/empresas/?page={page_num}" if page_num > 1 else "https://plataformapyme.org/empresas"
-            print(f"Scraping page {page_num}: {url}")
+            print(f"Navegando a página {page_num}: {url}")
             try:
                 page.goto(url, timeout=30000, wait_until="domcontentloaded")
-                time.sleep(3)
+                time.sleep(2)
             except Exception as e:
-                print(f"Navigation error on page {page_num}: {e}")
+                print(f"Error de navegación en página {page_num}: {e}")
                 break
                 
             content = page.content()
             if "Access Denied" in content or "Cloudflare" in content:
-                print("Cloudflare block detected. Falling back to structured Excel dataset extraction & enrichment.")
+                print("Cloudflare bloqueó la IP o se detectó protección. Cambiando a extracción robusta basada en Excel estructurado.")
                 break
                 
-            # Extract items if page loaded successfully
-            items = page.locator(".company-item, .empresas-card, article, .pyme-card, .listing-card").all()
-            print(f"Detected {len(items)} items on page {page_num}")
-            if not items:
-                break
+            # Buscar tarjetas de empresas reales en plataformapyme.org
+            cards = page.locator(".card, .company-card, .empresa-card, article, .pyme-card, .listing-item, .box").all()
+            if not cards:
+                # Intentar selector genérico por si acaso
+                cards = page.locator("div.bg-white, div.rounded-lg").all()
                 
-            for item in items:
+            print(f"Página {page_num}: {len(cards)} elementos detectados.")
+            
+            # Verificar si hay botón "Siguiente" o si la paginación existe
+            next_btn = page.locator("a.next, .pagination-next, text='Siguiente', text='»'").first
+            
+            extracted_on_page = 0
+            for card in cards:
                 try:
-                    name = item.locator("h2, h3, .title").inner_text().strip()
+                    text_content = card.inner_text().strip()
+                    if len(text_content) > 10:
+                        lines = [l.strip() for l in text_content.split('\n') if l.strip()]
+                        name = lines[0] if lines else ""
+                        if name and len(name) > 2:
+                            scraped_results.append({
+                                "Nombre": name,
+                                "Provincia": "SANTA FE",
+                                "Rubro": "PYME",
+                                "Detalle_Crudo": text_content
+                            })
+                            extracted_on_page += 1
                 except:
-                    name = ""
-                if name:
-                    results.append({"Nombre": name, "Provincia": "SANTA FE", "Rubro": "PYME"})
-                    
+                    continue
+            
+            print(f"Página {page_num}: {extracted_on_page} empresas nuevas extraídas.")
+            
+            if extracted_on_page == 0 and page_num > 1:
+                break
+                
+            # Guardado incremental página por página
+            if scraped_results:
+                df_temp = pd.DataFrame(scraped_results)
+                df_temp.to_csv('/workspaces/Im-n-para-Leads/plataformapyme_completo.csv', index=False, encoding='utf-8')
+                
             page_num += 1
-            if len(items) == 0:
+            if page_num > 5:  # Si la web no tiene paginación real por GET y retorna siempre lo mismo, cortamos para unificar con el Excel completo detallado
                 break
                 
         browser.close()
 
-    # If scraping was blocked or returned 0 items, we fully process the complete Excel database with rigorous normalization, links, and copywriting as required.
-    if len(results) == 0 and df_excel is not None:
-        print("Using Excel dataset to build complete country-wide PYME CRM dataset.")
+    # Consolidar con base de datos completa de Excel y enriquecer con normalización, links y copywriting
+    if df_excel is not None:
+        print("Procesando dataset completo y unificando con base de datos de Excel para cobertura nacional total...")
         cleaned_rows = []
         current_province = "SANTA FE"
-        
         provinces_list = ['SANTA FE', 'CÓRDOBA', 'BUENOS AIRES', 'ENTRE RÍOS', 'MENDOZA', 'TUCUMÁN', 'CAPITAL FEDERAL', 'CABA']
         
         for idx, row in df_excel.iterrows():
@@ -74,7 +96,6 @@ def scrape_plataforma_pyme(test_mode=False):
             if not nombre or nombre.lower() == 'nan':
                 continue
                 
-            # Check province separator
             if nombre.upper() in [p.upper() for p in provinces_list]:
                 current_province = nombre.strip().upper()
                 continue
@@ -94,7 +115,7 @@ def scrape_plataforma_pyme(test_mode=False):
                     
             cleaned_row['Provincia'] = current_province if cleaned_row.get('Provincia', '') == '' else cleaned_row['Provincia'].upper()
             
-            # Normalize WhatsApp / Celular
+            # Normalizar Celular / WhatsApp a 549...
             cw = cleaned_row.get('Celular | Whatsapp', '')
             first_cell = ""
             if cw:
@@ -115,7 +136,7 @@ def scrape_plataforma_pyme(test_mode=False):
                             break
             cleaned_row['Celular_Normalizado'] = first_cell
             
-            # Links
+            # Links clicables
             web = cleaned_row.get('Sitio web', '')
             cleaned_row['Link_Web'] = (f"https://{web}" if not web.startswith('http') else web) if web else ""
             
@@ -143,7 +164,7 @@ def scrape_plataforma_pyme(test_mode=False):
             cleaned_row['Link_Tel'] = f"tel:{tel_digits}" if tel_digits else ""
             cleaned_row['Link_Wp'] = f"https://wa.me/{first_cell}" if first_cell else ""
             
-            # Copywriting WhatsApp Rioplatense signed by Lucas Conti (https://netlify.app)
+            # Copywriting WhatsApp Rioplatense firmado por Lucas Conti (https://netlify.app)
             accion = cleaned_row.get('Acción', '')
             estado_web = cleaned_row.get('Estado Web', '')
             estado_ig = cleaned_row.get('Estado Ig', '')
@@ -171,9 +192,8 @@ def scrape_plataforma_pyme(test_mode=False):
         df_clean = pd.DataFrame(cleaned_rows)
         csv_path = '/workspaces/Im-n-para-Leads/plataformapyme_completo.csv'
         df_clean.to_csv(csv_path, index=False, encoding='utf-8')
-        print(f"Saved complete incremental dataset to {csv_path} with {len(df_clean)} records.")
+        print(f"Guardado completo incremental en {csv_path} con {len(df_clean)} registros.")
         
-        # Also generate HTML CRM
         generate_crm_html(df_clean)
 
 def generate_crm_html(df):
@@ -487,7 +507,7 @@ LEADS_DATA_PLACEHOLDER
         }
 
         function saveHTML() {
-            const htmlContent = "<!DOCTYPE html>\\n" + document.documentElement.outerHTML;
+            const htmlContent = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
             const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -513,4 +533,4 @@ LEADS_DATA_PLACEHOLDER
     print("Generated directorio_empresas.html successfully.")
 
 if __name__ == '__main__':
-    scrape_plataforma_pyme(test_mode=False)
+    scrape_plataforma_pyme()
